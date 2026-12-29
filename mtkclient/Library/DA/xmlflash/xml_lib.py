@@ -929,6 +929,29 @@ class DAXML(metaclass=LogBase):
             return b""
         storage, parttype, length = partinfo
 
+        # Some DA builds reject a read that reaches the very end of an eMMC
+        # hardware partition (boot1/boot2/rpmb/gp1-4): they compare offset+length
+        # against the partition capacity with an off-by-one (>=) and abort with
+        # "Read length[...] is larger than partition max size[...]", dropping the
+        # connection. Only a whole-partition read of these auxiliary partitions is
+        # affected (seen on MT6890/evb6890v1_64_cpe eMMC units). Trim the final
+        # 512-byte sector so the request stays below capacity. The user area and
+        # partial reads (length < capacity) are left untouched.
+        if addr == 0 and self.daconfig.storage.flashtype == "emmc":
+            emmc = self.daconfig.storage.emmc
+            aux_caps = {
+                "EMMC-BOOT1": emmc.boot1_size,
+                "EMMC-BOOT2": emmc.boot2_size,
+                "EMMC-RPMB": emmc.rpmb_size,
+                "EMMC-GP1": emmc.gp1_size,
+                "EMMC-GP2": emmc.gp2_size,
+                "EMMC-GP3": emmc.gp3_size,
+                "EMMC-GP4": emmc.gp4_size,
+            }
+            cap = aux_caps.get(parttype, 0)
+            if cap and length == cap and length > 0x200:
+                length -= 0x200
+
         if self.send_command(self.cmd.cmd_read_flash(parttype, addr, length), noack=True):
             cmd, result = self.get_command_result()
             if type(result) is not UpFile:
